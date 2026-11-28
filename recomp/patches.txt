@@ -13,8 +13,10 @@
 # subtraction that spends the value, as the player's Action Replay codes do.
 # Infinite Health (0): fsubs f0,f0,f31 before the health is stored.
 8005EFA8 { extern int gcn_cheat_on(int); if (!gcn_cheat_on(0)) { double v = (double)(float)(c->f[0].d - c->f[31].d); c->f[0].d = v; c->ps1[0] = v; c->fprf_v = v; c->fprf_pending = 2; } }
-# Infinite Ammo (1): subf r0,r30,r0 before the count is stored.
-800F8390 { extern int gcn_cheat_on(int); if (!gcn_cheat_on(1)) c->r[0] = c->r[0] - c->r[30]; }
+# Infinite Ammo (1): subf r0,r30,r0 before the count is stored. Taking the whole count
+# (the game removing a weapon from a body on possess / dispossess) still happens, so an
+# unarmed host never keeps the last weapon's ammo on the HUD.
+800F8390 { extern int gcn_cheat_on(int); if (!gcn_cheat_on(1) || c->r[30] >= c->r[0]) c->r[0] = c->r[0] - c->r[30]; }
 # Infinite Boost (2): fsubs f1,f2,f1, then the old value (f2) is stored back instead.
 80243EA0 { extern int gcn_cheat_on(int); if (!gcn_cheat_on(2)) { double v = (double)(float)(c->f[2].d - c->f[1].d); c->f[1].d = v; c->ps1[1] = v; c->fprf_v = v; c->fprf_pending = 2; } }
 80243EA4 { extern int gcn_cheat_on(int); uint32_t ea = (c->r[30] + (uint32_t)9856); STF32(ea, gcn_cheat_on(2) ? c->f[2].d : c->f[1].d); }
@@ -25,6 +27,15 @@
 # Desktop aspect applied before camera projection and culling.
 80065E6C { extern void gcn_geist_mouselook(CPU*, uint32_t, int); gcn_geist_mouselook(c,c->r[30],(int)c->r[31]); c->r[0]=c->r[31]^0x80000000u; }
 800168A8 { extern float gcn_desktop_aspect_scale(void); double v = (double)(float)(LDF32(c->r[13] + (uint32_t)-32768) * gcn_desktop_aspect_scale()); c->f[0].d = v; c->ps1[0] = v; }
+# Desktop aspect for the room/portal view window (half-width = half-height * aspect at the
+# near plane). Left at 4:3, rooms, doors, mirrors and showers seen through portals at the
+# sides of a widescreen frame were culled as the camera turned.
+8001DD24 { extern float gcn_desktop_aspect_scale(void); double v = (double)(float)(LDF32(c->r[13] + (uint32_t)-25268) * gcn_desktop_aspect_scale()); c->f[0].d = v; c->ps1[0] = v; }
+8001E56C { extern float gcn_desktop_aspect_scale(void); double v = (double)(float)(LDF32(c->r[13] + (uint32_t)-32768) * gcn_desktop_aspect_scale()); c->f[0].d = v; c->ps1[0] = v; }
+# Widescreen: the projection that maps a reflection (a mirror, a polished floor) onto the
+# surface, C_MTXLightPerspective(fovy, aspect, ...): built with the 4:3 aspect it sampled past
+# the reflection's edges in a widescreen view. Widened like the reflection pass itself.
+80009888 { extern float gcn_desktop_aspect_scale(void); double v = (double)(float)(LDF32(c->r[13] + (uint32_t)-32768) * gcn_desktop_aspect_scale()); c->f[2].d = v; c->ps1[2] = v; }
 # Mouse look for possessed bodies and the ghost (src/geist_mouse.cpp).
 80076F6C { extern double gcn_yaw_load(CPU*,uint32_t,uint32_t); double v = gcn_yaw_load(c,0x80076F6Cu,c->r[28]+(uint32_t)1680); c->f[0].d = v; c->ps1[0] = v; }
 80076F80 { extern void gcn_yaw_store_turn(CPU*,uint32_t,double); gcn_yaw_store_turn(c,c->r[28]+(uint32_t)1680,c->f[0].d); }

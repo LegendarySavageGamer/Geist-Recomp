@@ -26,10 +26,18 @@ extern "C" void gcn_yaw_store(CPU* c,uint32_t pc,uint32_t ea,double v){
     if(g_yawlog){static unsigned n=0;if(n++<400)fprintf(stderr,"[yawstore] pc=%08X ea=%08X v=%.4f old=%.4f\n",pc,ea,v,LDF32(ea));}
     STF32(ea,v);
 }
+
 extern "C" double gcn_yaw_load(CPU* c,uint32_t pc,uint32_t ea){
     double v=LDF32(ea);
-    if(g_written_ea==ea&&g_pending_yaw!=0.f&&std::fabs(std::remainder((float)v-g_written_yaw,360.f))>0.01f)
-        v=std::remainder((float)v-g_pending_yaw,360.f);
+    if (g_written_ea == ea && g_pending_yaw != 0.f &&
+        std::fabs(std::remainder((float)v - g_written_yaw, 360.f)) > 0.01f) {
+        // Preserve the heading already calculated by mouse look. Applying the
+        // delta to a target-adjusted heading lets that adjustment fight the mouse.
+        if (gcn_mouse_owns_camera())
+            v = g_written_yaw;
+        else
+            v = std::remainder((float)v - g_pending_yaw, 360.f);
+    }
     g_pending_yaw=0.f;g_written_ea=0;
     g_loaded_yaw=v;g_loaded_ea=ea;
     if(g_yawlog){static unsigned n=0;if(n++<400)fprintf(stderr,"[yawload] pc=%08X ea=%08X v=%.4f\n",pc,ea,v);}
@@ -50,14 +58,14 @@ extern "C" void gcn_geist_mouselook(CPU* cpu,uint32_t actor,int pitch_limit) {
     {static unsigned n=0;if(++n%20==0){if(FILE* f=fopen("actordump.txt","r")){fclose(f);remove("actordump.txt");
         fprintf(stderr,"[actor] base=%08X players=%08X flags=%08X a=%u b=%u limit=%d\n",actor,LD32(cpu->r[13]+(uint32_t)-24896),LD32(actor+0x50),LD32(actor+0x1CA8),LD32(actor+0x1CB0),pitch_limit);
         for(uint32_t off=0;off<0x2800;off+=4){float v=(float)LDF32(actor+off);if(std::isfinite(v)&&std::fabs(v)>0.001f&&std::fabs(v)<100000.f)fprintf(stderr,"[actor] %04X %.4f\n",off,v);}}}}
-    if(pitch_limit<=0||pitch_limit>180)return;
     const uint32_t players=LD32(cpu->r[13]+(uint32_t)-24896);
+    // Host HUD state first (a body without a pitch, the phone say, still has a HUD): the
+    // player object's health (+0x2730) and maximum (+0x2734), and whether a body is possessed.
+    if(players==actor){const uint32_t fl=LD32(actor+0x50);const float hp=(float)LDF32(actor+0x2730),mx=(float)LDF32(actor+0x2734);
+     gx::render_rehud_set(std::isfinite(hp)?hp:0.f,std::isfinite(mx)?mx:0.f,(fl&0x200000)?1:0);}
+    if(pitch_limit<=0||pitch_limit>180)return;
     // This is a contiguous array of 0x2800-byte player objects, not pointers.
     if(players!=actor)return;
-    // Host HUD: the player object's health (+0x2730, the store the infinite-health cheat
-    // patches at 8005EFAC) and maximum (+0x2734), and whether a body is possessed.
-    {const uint32_t fl=LD32(actor+0x50);const float hp=(float)LDF32(actor+0x2730),mx=(float)LDF32(actor+0x2734);
-     gx::render_rehud_set(std::isfinite(hp)?hp:0.f,std::isfinite(mx)?mx:0.f,(fl&0x200000)?1:0);}
     const uint32_t flags=LD32(actor+0x50);
     if((flags&2)||LD32(actor+0x1CA8)==1||LD32(actor+0x1CB0))return;
     // Test aid: headscan.txt -- first time, remember every float in MEM1 equal to the
@@ -74,14 +82,25 @@ extern "C" void gcn_geist_mouselook(CPU* cpu,uint32_t actor,int pitch_limit) {
     // remain reproducible, including changes to capture and native-look settings.
     input_pose("desktop_mouse",&valid,motion,2);
     if(flog&&!valid){static unsigned q=0;if(++q%60==0)fprintf(stderr,"[native-mouse] not valid\n");}
-    if(!valid)return;
+    static uint32_t last_mouse_actor = 0;
+    static float last_mouse_heading = 0.f;
+    if (!valid || !gcn_mouse_owns_camera()) last_mouse_actor = 0;
+    if (!valid) return;
     const float dx=motion[0],dy=motion[1];
-    const float old_pitch=(float)LDF32(actor+0x1F0),old_yaw=(float)LDF32(actor+0x690);
+    const float old_pitch=(float)LDF32(actor+0x1F0),sampled_yaw=(float)LDF32(actor+0x690);
+    float old_yaw = sampled_yaw;
+    const bool steering_host = (flags & 0x200000) && dx && gcn_mouse_owns_camera();
+    if (steering_host && last_mouse_actor == actor) {
+        const float reset = std::remainder(sampled_yaw - last_mouse_heading, 360.f);
+        if (reset * dx > 0.f && std::fabs(reset) < 8.f) old_yaw = last_mouse_heading;
+    }
+    last_mouse_actor = steering_host ? actor : 0;
     if(!std::isfinite(old_pitch)||!std::isfinite(old_yaw))return;
     if(dy)STF32(actor+0x1F0,std::clamp(old_pitch+dy,-(float)pitch_limit,(float)pitch_limit));
     if(dx){
         float yaw=std::remainder(old_yaw-dx,360.f);STF32(actor+0x690,yaw);
-        g_pending_yaw+=dx;g_written_yaw=yaw;g_written_ea=actor+0x690;
+        last_mouse_heading = yaw; g_pending_yaw+=dx;g_written_yaw=yaw;g_written_ea=actor+0x690;
+
         // A possessed body keeps copies of its heading at 0x718 and 0x1580 and restores 0x690
         // from them (the stick turns all three together), so the mouse has to turn the target too or the body swings
         // straight back. Raimi's own ghost keeps no such target; leave it alone when the two

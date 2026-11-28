@@ -1,0 +1,14 @@
+title 100 100
+windows 1410 285
+rotor_patch 1340 40
+spirit_patch 1370 470
+spirit_L 1377 488
+spirit_M 1441 471
+spirit_R 1531 483
+smoke0 0 0
+smoke1 0 0
+smoke2 0 0
+orbit_patch 870 20
+john 790 165
+fog0 0 0
+fog1 0 0

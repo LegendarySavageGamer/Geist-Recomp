@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -26,6 +27,7 @@
 #include "../../gcn-recomp/runtime/controls_defaults.h"
 #include "pc_options.h"
 #include "ui.h"
+#include "launcher_fx.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
@@ -39,8 +41,9 @@
 #endif
 
 namespace fs = std::filesystem;
-static const char* kVersion = "2.0.0";
-static const char* kVersionLabel = "2.00";  // as the launcher art shows it
+static const char* kVersion = "2.1.0";
+#include "../../geist_version.h"
+static const char* kVersionLabel = kGeistVersionLabel;  // as the launcher art shows it
 static const int W = 1280, H = 720;
 
 // ------------------------------------------------------------------------- palette
@@ -56,6 +59,7 @@ static const Color kBad = {255, 120, 120, 255};
 struct Settings {
     std::string iso;
     bool close_on_launch = true;
+    int music_volume = 30;   // launcher theme, percent
     std::string path;
     void load(const std::string& p) {
         path = p;
@@ -68,6 +72,7 @@ struct Settings {
             std::string k = line.substr(0, eq), v = line.substr(eq + 1);
             if (k == "disc") iso = v;
             else if (k == "close_on_launch") close_on_launch = v == "1";
+            else if (k == "music_volume") music_volume = std::max(0, std::min(100, atoi(v.c_str())));
         }
     }
     void save() const {
@@ -75,8 +80,61 @@ struct Settings {
         f << "# Geist Recompiled launcher settings\n";
         f << "disc=" << iso << "\n";
         f << "close_on_launch=" << (close_on_launch ? 1 : 0) << "\n";
+        f << "music_volume=" << music_volume << "\n";
     }
 };
+
+
+// ------------------------------------------------------------------------- music
+// The launcher theme (assets/music/launcher_theme.wav, if present): looped without a gap (the
+// file's end is crossfaded into its start when it is made), faded in, at the volume set in
+// Settings. Nothing plays if the file is missing.
+namespace music {
+static SDL_AudioDeviceID g_dev = 0;
+static std::vector<float> g_pcm;   // interleaved stereo at the device rate
+static size_t g_pos = 0;
+static std::atomic<float> g_target{0.3f};
+static float g_gain = 0.0f;        // eased toward g_target inside the callback (fade in, smooth changes)
+static void callback(void*, Uint8* stream, int len) {
+    float* out = (float*)stream;
+    const int n = len / (int)sizeof(float);
+    const float target = g_target.load(), step = 1.0f / (44100.0f * 2.5f);   // 2.5 s to full
+    for (int i = 0; i < n; i += 2) {
+        g_gain += g_gain < target ? std::min(step, target - g_gain) : -std::min(step * 2, g_gain - target);
+        const float k = g_gain * g_gain;   // perceptual curve
+        out[i] = g_pcm[g_pos] * k;
+        out[i + 1] = g_pcm[g_pos + 1] * k;
+        g_pos += 2;
+        if (g_pos + 1 >= g_pcm.size()) g_pos = 0;
+    }
+}
+static void set_volume(int percent) { g_target = std::max(0, std::min(100, percent)) / 100.0f; }
+static void start(const std::string& path, int percent) {
+    SDL_AudioSpec spec;
+    Uint8* buf = nullptr;
+    Uint32 len = 0;
+    if (!(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return;
+    if (!SDL_LoadWAV(fs::u8path(path).u8string().c_str(), &spec, &buf, &len)) return;
+    SDL_AudioCVT cvt;
+    if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_F32SYS, 2, 44100) < 0) { SDL_FreeWAV(buf); return; }
+    std::vector<Uint8> tmp((size_t)len * cvt.len_mult);
+    memcpy(tmp.data(), buf, len);
+    SDL_FreeWAV(buf);
+    cvt.len = (int)len;
+    cvt.buf = tmp.data();
+    if (cvt.needed && SDL_ConvertAudio(&cvt) < 0) return;
+    const size_t bytes = cvt.needed ? (size_t)cvt.len_cvt : len;
+    g_pcm.assign((float*)tmp.data(), (float*)(tmp.data() + bytes));
+    if (g_pcm.size() < 4) return;
+    SDL_AudioSpec want{}, have{};
+    want.freq = 44100; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 2048; want.callback = callback;
+    g_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    if (!g_dev) return;
+    set_volume(percent);
+    SDL_PauseAudioDevice(g_dev, 0);
+}
+static void stop() { if (g_dev) { SDL_CloseAudioDevice(g_dev); g_dev = 0; } }
+}  // namespace music
 
 // ------------------------------------------------------------------------- file picker
 static std::string pick_disc_file() {
@@ -252,6 +310,7 @@ static void draw_background(App& a) {
         if (a.skin) {  // the skin's coordinates assume the image fills the window exactly
             SDL_FRect full = {0, 0, (float)W, (float)H};
             SDL_RenderCopyF(r, a.bg, nullptr, &full);
+            fx::draw(r, a.t);
             return;
         }
         SDL_RenderCopyF(r, a.bg, nullptr, &d);
@@ -595,6 +654,7 @@ static void launch(App& a) {
     }
     a.status = "Geist is running.";
     a.status_ok = true;
+    music::stop();   // the game has its own music
     if (a.settings.close_on_launch) a.running = false;
     else SDL_MinimizeWindow(a.win);
 }
@@ -646,6 +706,7 @@ static std::vector<SettingRow> settings_rows(App& a) {
         {"Game folder", a.paths.game, 3},
         {"Build log", "work/build.log", 4},
         {"Close launcher when Geist starts", a.settings.close_on_launch ? "On" : "Off", 5},
+        {"Launcher music volume", a.settings.music_volume == 0 ? "Off" : std::to_string(a.settings.music_volume) + "%", 9},
         {"Import save (.gci)", "Copy a Dolphin / GameCube save onto Geist's memory card", 6},
     };
 }
@@ -669,6 +730,11 @@ static void settings_action(App& a, int action) {
         else show_message(a, "Could not import the save", err, Screen::Settings);
         break;
     }
+    case 9:   // launcher music: steps of 10 %, wrapping to off; heard at once
+        a.settings.music_volume = a.settings.music_volume >= 100 ? 0 : a.settings.music_volume + 10;
+        music::set_volume(a.settings.music_volume);
+        a.settings.save();
+        break;
     case 7:case 8:{std::error_code ec;fs::create_directories(fs::u8path(a.paths.game),ec);a.options.open((fs::u8path(a.paths.game)/"settings.ini").u8string(),action==8);a.screen=Screen::Options;break;}
     }
 }
@@ -842,16 +908,16 @@ static void frame(App& a, bool click, int nav, bool enter, bool back) {
         int n = (int)rows.size() + 1;  // + Back
         if (nav) a.focus = (a.focus + nav + n) % n;
         for (int i = 0; i < (int)rows.size(); i++) {
-            float ry = py + 76 + i * 40;
-            bool hover = a.mx > px + 20 && a.mx < px + pw - 20 && a.my > ry && a.my < ry + 38;
+            float ry = py + 74 + i * 38;
+            bool hover = a.mx > px + 20 && a.mx < px + pw - 20 && a.my > ry && a.my < ry + 36;
             if (hover) a.focus = i;
             bool hot = a.focus == i;
-            if (hot) ui::rect(r, px + 24, ry, pw - 48, 38, {40, 110, 210, 60});
-            if (hot) ui::rect(r, px + 24, ry, 3, 38, kCyan);
+            if (hot) ui::rect(r, px + 24, ry, pw - 48, 36, {40, 110, 210, 60});
+            if (hot) ui::rect(r, px + 24, ry, 3, 36, kCyan);
             a.body.draw(r, rows[i].label, px + 40, ry + 16, kText);
             Color vc = rows[i].action == 1 ? (rows[i].value[0] == 'B' ? kGood : kTextDim) : kTextDim;
             a.small.draw(r, shorten_path(a.small, rows[i].value, pw - 300), px + 40, ry + 34, vc);
-            const char* act[] = {"Change...", "Rebuild", "Open", "Open", "Open", "Toggle", "Import...", "Configure", "Configure"};
+            const char* act[] = {"Change...", "Rebuild", "Open", "Open", "Open", "Toggle", "Import...", "Configure", "Configure", "Change"};
             float aw = a.small.width(act[rows[i].action]);
             a.small.draw(r, act[rows[i].action], px + pw - 48 - aw, ry + 30, hot ? kCyan : kTextDim);
             if ((hover && click) || (hot && enter)) settings_action(a, rows[i].action);
@@ -990,6 +1056,8 @@ static bool load_assets(App& a) {
         a.bg_h = h;
         stbi_image_free(px);
         a.skin = g_skin.count("play") > 0;
+        // The v2.00 art comes alive (assets/fx): fx=1 in skin.ini, fx=0 for a still picture.
+        if (a.skin && g_skin.count("fx") && g_skin["fx"] == "1") fx::init(a.r, dir, a.bg, w, h, W, H);
         break;
     }
     {
@@ -1076,6 +1144,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     layout_main(a);
+    if (!shot) music::start((fs::u8path(a.paths.root) / "assets" / "music" / "launcher_theme.wav").u8string(), a.settings.music_volume);
 
     // Opening status: what Play will do.
     if (manifest_get(a.paths, "disc_id").empty()) { a.status = "The sdk folder is missing. Reinstall Geist Recompiled."; a.status_ok = false; }
@@ -1085,7 +1154,7 @@ int main(int argc, char** argv) {
 
     if (shot) {  // testing: GEIST_SCREEN=main|settings|credits|building|message
         std::string which = getenv("GEIST_SCREEN") ? getenv("GEIST_SCREEN") : "main";
-        a.t = 4.0f;
+        a.t = getenv("GEIST_TIME") ? (float)atof(getenv("GEIST_TIME")) : 4.0f;
         if (which == "report") { a.screen=Screen::Report; a.report.open(a.paths.root,kVersion); }
         if (which == "controls") {a.screen=Screen::Controls;a.controls.open(controls_path(a),controls::factory);}
         if(which=="graphics"||which=="audio"){a.options.open((fs::u8path(a.paths.game)/"settings.ini").u8string(),which=="audio");a.screen=Screen::Options;}
@@ -1191,6 +1260,7 @@ int main(int argc, char** argv) {
     }
     if (a.building) { a.cancel = true; }
     if (a.worker.joinable()) a.worker.join();
+    music::stop();
     SDL_Quit();
     return 0;
 }

@@ -79,13 +79,13 @@ cstick_right = key Right
 
 # Triggers
 R = mouse left
-L = mouse right
 
 # Face buttons
 A = key Space
 B = key E
 X = key R
 Y = key Q
+Z = mouse right
 Z = key F
 
 # Start / pause

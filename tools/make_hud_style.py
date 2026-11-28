@@ -26,6 +26,34 @@ STYLES = {
         clean_fill=True,
         boost_panel=[(66, 178), (450, 178), (390, 252), (66, 252)],
     ),
+    'mp_host': dict(   # multiplayer, in a host (1448x1086, 4:3)
+        pieces={'tl': (156, 39, 609, 302, 0), 'tr': (1200, 472, 1420, 614, 1), 'tc': (0, 0, 2, 2, 0),
+                'br': (1053, 811, 1420, 943, 1), 'bl': (30, 846, 424, 945, -1)},
+        words={}, numbers={'tr': [(1286, 482, 1404, 534), (1232, 538, 1402, 600)]}, number_sample=(1226, 1232),
+        dots={'tl': [(300, 74, 340, 106), (339, 116, 378, 148), (378, 172, 417, 204), (370, 245, 410, 278)]},
+        meters={'bl': ('any', [(132, 878), (406, 878), (406, 926), (132, 926)]),
+                'br': ('any', [(1098, 880), (1338, 880), (1338, 926), (1098, 926)])},
+        regions={'tr': (0.30, -0.10, 1.25, 0.50)},
+        hide=['f4ab4a0e3532b133', '3568953a8da8b285', 'cd76c014f476e6f2', '4cbc735702cf7aa0', 'dbd2c326ce76f589',
+              'e50736b5b2d65ea2', 'f4a49b6f98b57a05', '161d812bb87e57d9', '05295720f7cee21d'],
+        bar_tex=['e50736b5b2d65ea2', 'f4a49b6f98b57a05', '161d812bb87e57d9'],
+        radar='2070d5a6a360ed6a', br_ammo=True, bl_src='health', number_inpaint=True,
+        barpin=None, ammo=None, outline=False, clean_fill=True, pulse=False,
+    ),
+    'mp_ghost': dict(   # multiplayer, as the ghost
+        pieces={'tl': (119, 41, 627, 379, 0), 'tr': (1231, 472, 1414, 612, 1), 'tc': (0, 0, 2, 2, 0),
+                'br': (1077, 825, 1416, 942, 1), 'bl': (49, 878, 445, 939, -1)},
+        words={}, numbers={'tr': [(1292, 480, 1404, 528), (1255, 538, 1400, 598)]}, number_sample=(1245, 1252),
+        dots={'tl': [(286, 76, 330, 110), (323, 128, 366, 162), (375, 189, 419, 223), (354, 285, 400, 327)]},
+        meters={'bl': ('any', [(58, 884), (436, 884), (426, 934), (58, 934)]),
+                'br': ('any', [(1130, 886), (1340, 886), (1340, 930), (1130, 930)])},
+        regions={'tr': (0.30, -0.10, 1.25, 0.50)},
+        hide=['f4ab4a0e3532b133', 'cd76c014f476e6f2', '4cbc735702cf7aa0', 'dbd2c326ce76f589', '05295720f7cee21d',
+              '81f736e96519b186', '124a1dbf410cfb8d', 'da6d4f7014e2e526'],
+        bar_tex=['81f736e96519b186', '124a1dbf410cfb8d', 'da6d4f7014e2e526'],
+        radar='2070d5a6a360ed6a', br_ammo=True, bl_src='spirit', number_inpaint=True,
+        barpin=None, ammo=None, outline=False, clean_fill=True, pulse=False,
+    ),
     'resident_evil': dict(   # the user's second Resident Evil layout (1671x941)
         pieces={'tl': (23, 32, 465, 227, -1), 'tr': (1202, 33, 1652, 227, 1), 'tc': (502, 48, 1110, 162, 0),
                 'br': (1154, 741, 1644, 905, 1), 'bl': (150, 700, 688, 917, -1)},
@@ -227,7 +255,24 @@ for name, (x0, y0, x1, y1, anchor) in S['pieces'].items():
         if name == 'bl' and 'ammo_sample' in S: fill_masked(img, w, x0, y0, S['ammo_sample'])
         elif S.get('clean_fill'): fill_clean(img, w, x0, y0)
         else: erase(img, w, x0, y0, S.get('outline', True), S.get('word_light'))
-    for w in S.get('numbers', {}).get(name, []): fill_masked(img, w, x0, y0, S['number_sample'])
+    for w in S.get('numbers', {}).get(name, []):
+        if S.get('number_inpaint'):
+            bx0_, by0_, bx1_, by1_ = w[0] - x0, w[1] - y0, w[2] - x0, w[3] - y0
+            sub = img[by0_:by1_, bx0_:bx1_]; l = 0.3 * sub[..., 0] + 0.59 * sub[..., 1] + 0.11 * sub[..., 2]
+            # each row: the colour of that row's darker half (the box behind the digits)
+            for yy in range(sub.shape[0]):
+                row = sub[yy]; lr = l[yy]
+                keep = lr <= np.percentile(lr, 45)
+                sub[yy, :, :3] = np.median(row[keep, :3], axis=0)
+            sub[..., :3] = cv2.GaussianBlur(np.ascontiguousarray(sub[..., :3]).astype(np.float32), (0, 0), 1.2)
+        else: fill_masked(img, w, x0, y0, S['number_sample'])
+    for (dx0, dy0, dx1, dy1) in S.get('dots', {}).get(name, []):   # baked radar dots: the game draws its own
+        m = np.zeros(img.shape[:2], np.uint8); m[dy0 - y0 - 4:dy1 - y0 + 4, dx0 - x0 - 4:dx1 - x0 + 4] = 255
+        img[..., :3] = cv2.inpaint(np.ascontiguousarray(img[..., :3]).astype(np.uint8), m, 12, cv2.INPAINT_NS)
+        # where the picture was see-through around the dot, the dot's own opacity goes too
+        sub = img[dy0 - y0 - 4:dy1 - y0 + 4, dx0 - x0 - 4:dx1 - x0 + 4]
+        ring = np.concatenate([sub[0, :, 3], sub[-1, :, 3], sub[:, 0, 3], sub[:, -1, 3]])
+        sub[..., 3] = np.minimum(sub[..., 3], np.percentile(ring, 70))
     for k, (ax0, ay0, ax1, ay1) in enumerate(S.get('ammo_bars', {}).get(name, [])):
         sub = img[ay0 - y0:ay1 - y0, ax0 - x0:ax1 - x0]
         gm = (sub[..., 1] > 120) & (sub[..., 1] > sub[..., 2] * 1.3) & (sub[..., 1] > sub[..., 0] * 1.05)
@@ -257,7 +302,8 @@ for name, (x0, y0, x1, y1, anchor) in S['pieces'].items():
         r, g, b = img[..., 0], img[..., 1], img[..., 2]
         test = {'yellow': (r > 150) & (g > 100) & (b < 110),
                 'green': (g > 120) & (g > r * 1.3) & (g > b * 1.3),
-                'cyan': (b > 140) & (g > 120) & (r < 140)}[kind]
+                'cyan': (b > 140) & (g > 120) & (r < 140),
+                'any': ((img[..., :3].max(-1) - img[..., :3].min(-1)) / np.maximum(1, img[..., :3].max(-1)) > 0.35) & (img[..., :3].max(-1) > 70)}[kind]
         meter = inside & test & (img[..., 3] > 0)
         aux[meter, 2] = 255
         ys, xs = np.nonzero(meter)
@@ -269,6 +315,12 @@ for name, (x0, y0, x1, y1, anchor) in S['pieces'].items():
     Image.fromarray(img.astype(np.uint8), 'RGBA').save(f'{out}/{name}.png')
     Image.fromarray(aux.astype(np.uint8), 'RGBA').save(f'{out}/{name}_aux.png')
 lines.append(f'pulse={1 if S.get("pulse", True) else 0}')
+for k, r in S.get('regions', {}).items(): lines.append(f'region={k},' + ','.join(str(v) for v in r))
+if S.get('hide'): lines.append('hide=' + ','.join(S['hide']))
+if S.get('bar_tex'): lines.append('bar_tex=' + ','.join(S['bar_tex']))
+if S.get('radar'): lines.append('radar=' + S['radar'])
+if S.get('br_ammo'): lines.append('br_ammo=1')
+if S.get('bl_src') == 'spirit': lines.append('bl_spirit=1')
 for k in ('health_colors', 'ammo_stripes', 'status_words'):
     if S.get(k): lines.append(f'{k}=1')
 if 'pulse_color' in S: lines.append('pulse_color=' + ','.join(str(v) for v in S['pulse_color']))
@@ -283,6 +335,16 @@ if S['barpin'] is None:
         S['barpin'] = (mx0, (my0 + my1) / 2)
         lines.append(f'meter=bl,{mx0 - bx0},{mx1 - bx0}')
 lines.append(f'barpin={S["barpin"][0] - bx0},{S["barpin"][1] - by0}')
-lines.append(f'ammo={S["ammo"][0] - bx0},{S["ammo"][1] - by0}')
+if S.get('ammo'): lines.append(f'ammo={S["ammo"][0] - bx0},{S["ammo"][1] - by0}')
+# Preserve hand-tuned placement of the owner's unchanged art.
+from pathlib import Path
+layout_override=Path(__file__).resolve().parent.parent/'assets/hud_themes/layouts'/(sys.argv[1]+'.ini')
+if layout_override.exists():
+    lines=layout_override.read_text().splitlines()
 open(f'{out}/layout.ini', 'w').write('\n'.join(lines) + '\n')
 print('\n'.join(lines))
+
+# Keep independently edited A prompt artwork when regenerating the HUD pieces.
+import shutil
+panel=Path(__file__).resolve().parent.parent/'assets/hud_themes/panels'/sys.argv[1]/'a_panel.png'
+if panel.exists():shutil.copy2(panel,Path(out)/'a_panel.png')
