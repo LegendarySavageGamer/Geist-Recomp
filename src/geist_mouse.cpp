@@ -19,6 +19,9 @@ static double g_loaded_yaw=0.0;static uint32_t g_loaded_ea=0;
 extern "C" int gcn_mouse_owns_camera();
 namespace gx { void render_rehud_set(float hp, float maxhp, int body); }
 extern "C" void gcn_set_play_mode(int);
+extern "C" void gcn_set_possessing(int);
+extern "C" void gcn_research_actor(uint32_t actor, uint32_t flags, float hp, float maxhp, uint32_t ctl, uint32_t ctl_type, int hidden);
+extern "C" void gcn_global_player(const float pos[3], const float eye[3], float yaw, float pitch, int body, int hidden);
 static float g_pending_yaw=0.f,g_written_yaw=0.f;static uint32_t g_written_ea=0;
 // Test aid (sdk/tables/patches.txt): every guest store to a heading at +0x690 goes through
 // here, so mouselog.txt can show which code rewrites the possessed body's heading.
@@ -59,10 +62,21 @@ extern "C" void gcn_geist_mouselook(CPU* cpu,uint32_t actor,int pitch_limit) {
         fprintf(stderr,"[actor] base=%08X players=%08X flags=%08X a=%u b=%u limit=%d\n",actor,LD32(cpu->r[13]+(uint32_t)-24896),LD32(actor+0x50),LD32(actor+0x1CA8),LD32(actor+0x1CB0),pitch_limit);
         for(uint32_t off=0;off<0x2800;off+=4){float v=(float)LDF32(actor+off);if(std::isfinite(v)&&std::fabs(v)>0.001f&&std::fabs(v)<100000.f)fprintf(stderr,"[actor] %04X %.4f\n",off,v);}}}}
     const uint32_t players=LD32(cpu->r[13]+(uint32_t)-24896);
+    if(players==actor)gcn_set_possessing((LD32(actor+0x50)&0x200000)!=0);   // any host, a bike or a bucket included (F1 field of view)
     // Host HUD state first (a body without a pitch, the phone say, still has a HUD): the
     // player object's health (+0x2730) and maximum (+0x2734), and whether a body is possessed.
     if(players==actor){const uint32_t fl=LD32(actor+0x50);const float hp=(float)LDF32(actor+0x2730),mx=(float)LDF32(actor+0x2734);
      gx::render_rehud_set(std::isfinite(hp)?hp:0.f,std::isfinite(mx)?mx:0.f,(fl&0x200000)?1:0);}
+    // Global Story Multiplayer (v2.20): read-only sample of the local player for remote
+    // players' screens: position +0x1474, camera eye +0x1E4, heading +0x690, pitch +0x1F0.
+    if(players==actor){const uint32_t fl=LD32(actor+0x50);
+     const float pos[3]={(float)LDF32(actor+0x1474),(float)LDF32(actor+0x1478),(float)LDF32(actor+0x147C)};
+     const float eye[3]={(float)LDF32(actor+0x1E4),(float)LDF32(actor+0x1E8),(float)LDF32(actor+0x1EC)};
+     const int hidden=(fl&2)||LD32(actor+0x1CA8)==1||LD32(actor+0x1CB0)!=0;
+     gcn_global_player(pos,eye,(float)LDF32(actor+0x690),(float)LDF32(actor+0x1F0),(fl&0x200000)?1:0,hidden);}
+    if(players==actor){const uint32_t fl=LD32(actor+0x50);const uint32_t ctl=LD32(cpu->r[13]+(uint32_t)-19476);
+     const uint32_t ctype=(ctl>=0x80000000u&&ctl<0x81800000u)?LD32(ctl):0;
+     gcn_research_actor(actor,fl,(float)LDF32(actor+0x2730),(float)LDF32(actor+0x2734),ctl,ctype,(fl&2)||LD32(actor+0x1CA8)==1||LD32(actor+0x1CB0)!=0);}
     if(pitch_limit<=0||pitch_limit>180)return;
     // This is a contiguous array of 0x2800-byte player objects, not pointers.
     if(players!=actor)return;

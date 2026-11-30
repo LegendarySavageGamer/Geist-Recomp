@@ -39,3 +39,46 @@
 # Mouse look for possessed bodies and the ghost (src/geist_mouse.cpp).
 80076F6C { extern double gcn_yaw_load(CPU*,uint32_t,uint32_t); double v = gcn_yaw_load(c,0x80076F6Cu,c->r[28]+(uint32_t)1680); c->f[0].d = v; c->ps1[0] = v; }
 80076F80 { extern void gcn_yaw_store_turn(CPU*,uint32_t,double); gcn_yaw_store_turn(c,c->r[28]+(uint32_t)1680,c->f[0].d); }
+
+# The game's own Options > Screen Mode > Widescreen is for a TV that stretches the picture;
+# the PC build already draws true widescreen. The setting still changes and saves (the menu
+# reads it through its own getters), but drawing always uses the Standard path so the 2D isn't
+# squashed (Objective Added) and geometry / bats aren't culled in cutscenes.
+8000AE8C { c->r[0] = 0u; }
+8000BBB4 { c->r[0] = 0u; }
+8000BDA0 { c->r[0] = 0u; }
+80081514 { c->r[3] = 0u; }
+800815A0 { c->r[0] = 0u; }
+80081D4C { c->r[0] = 0u; }
+80082B24 { c->r[0] = 0u; }
+80082BCC { c->r[0] = 0u; }
+80087160 { c->r[0] = 0u; }
+8008772C { c->r[0] = 0u; }
+80087844 { c->r[0] = 0u; }
+80087878 { c->r[0] = 0u; }
+80088610 { c->r[0] = 0u; }
+800F2B90 { c->r[0] = 0u; }
+800F3354 { c->r[0] = 0u; }
+800F35D4 { c->r[0] = 0u; }
+800F69B4 { c->r[0] = 0u; }
+800F6AD8 { c->r[0] = 0u; }
+800F6BC4 { c->r[0] = 0u; }
+8010FEEC { c->r[0] = 0u; }
+8013E9CC { c->r[29] = 0u; }
+8013EB70 { c->r[0] = 0u; }
+801453A0 { c->r[0] = 0u; }
+8014CCD0 { c->r[0] = 0u; }
+80164078 { c->r[0] = 0u; }
+801640BC { c->r[0] = 0u; }
+801E48EC { c->r[0] = 0u; }
+8028019C { c->r[0] = 0u; }
+8028AE90 { c->r[0] = 0u; }
+8028AF14 { c->r[0] = 0u; }
+
+# F1 > Graphics > Field of view (2.12): game camera fovy scaled for view, culling, portals and
+# reflections. The HUD camera (exactly 50 degrees) and shadow cameras (<20) keep their own.
+80009878 { extern int gcn_fov_off(int); extern float gcn_fov_scale_refl(void); float raw = LDF32(c->r[13] + (uint32_t)-32736); float k = ((raw > 49.99f && raw < 50.01f) || raw < 20.0f) ? 1.0f : (gcn_fov_off(4) ? 1.0f : gcn_fov_scale_refl()); double v = (double)(float)(raw * k); if (v > 170.0) v = 170.0; c->f[0].d = v; c->ps1[0] = v; }
+80009A88 { extern int gcn_fov_off(int); extern float gcn_fov_scale(void); float raw = LDF32(c->r[13] + (uint32_t)-32736); float k = ((raw > 49.99f && raw < 50.01f) || raw < 20.0f) ? 1.0f : (gcn_fov_off(0) ? 1.0f : gcn_fov_scale()); double v = (double)(float)(raw * k); if (v > 170.0) v = 170.0; c->f[1].d = v; c->ps1[1] = v; }
+800165B0 { extern int gcn_fov_off(int); extern int gcn_fov_cull_caller(uint32_t); extern float gcn_fov_scale(void); float raw = LDF32(c->r[13] + (uint32_t)-32736); if (!gcn_fov_off(1) && !(raw > 49.99f && raw < 50.01f) && raw >= 20.0f && c->f[1].d >= 20.0 && !(c->f[1].d > 49.99 && c->f[1].d < 50.01) && gcn_fov_cull_caller(c->lr)) { double v = (double)(float)(c->f[1].d * gcn_fov_scale()); if (v > 170.0) v = 170.0; c->f[1].d = v; c->ps1[1] = v; } { uint32_t ea = (c->r[1] + (uint32_t)-160); ST32(ea, c->r[1]); c->r[1] = ea; } }
+8001D8FC { extern int gcn_fov_off(int); extern float gcn_fov_scale(void); float raw = LDF32(c->r[13] + (uint32_t)-32736); float k = ((raw > 49.99f && raw < 50.01f) || raw < 20.0f) ? 1.0f : (gcn_fov_off(2) ? 1.0f : gcn_fov_scale()); if (k != 1.0f) { float h = LDF32(c->r[13] + (uint32_t)-32732) * 0.5f, w = h * k; if (w > 1.48f) w = 1.48f; double v = (double)(float)(c->f[1].d * __builtin_tanf(h) / __builtin_tanf(w)); c->f[1].d = v; c->ps1[1] = v; } c->f[31].u = c->f[1].u; }
+8001E3AC { extern int gcn_fov_off(int); extern float gcn_fov_scale(void); float raw = LDF32(c->r[13] + (uint32_t)-32736); float k = ((raw > 49.99f && raw < 50.01f) || raw < 20.0f) ? 1.0f : (gcn_fov_off(2) ? 1.0f : gcn_fov_scale()); if (k != 1.0f) { float h = LDF32(c->r[13] + (uint32_t)-32732) * 0.5f, w = h * k; if (w > 1.48f) w = 1.48f; double v = (double)(float)(c->f[1].d * __builtin_tanf(h) / __builtin_tanf(w)); c->f[1].d = v; c->ps1[1] = v; } c->f[30].u = c->f[1].u; }
